@@ -1671,6 +1671,11 @@ class BlockConverter
             }
 
             foreach ($node->attributes as $attribute) {
+                // An id must stay unique, so only the first piece keeps it.
+                if (strtolower($attribute->nodeName) === 'id' && $paragraphs !== []) {
+                    continue;
+                }
+
                 $paragraph->setAttribute($attribute->nodeName, (string) $attribute->nodeValue);
             }
 
@@ -1765,16 +1770,22 @@ class BlockConverter
             ));
         }
 
+        // Drop comments and merge the text on either side, so newlines split
+        // by a comment count together.
+        foreach ($children as $child) {
+            if ($child->nodeType === XML_COMMENT_NODE) {
+                $body->removeChild($child);
+            }
+        }
+
+        $body->normalize();
+
         $nodes = [];
         $run = [];
 
-        foreach ($children as $child) {
-            if ($child->nodeType === XML_COMMENT_NODE) {
-                continue;
-            }
-
+        foreach (iterator_to_array($body->childNodes) as $child) {
             if (! $this->isRunContent($child)) {
-                $nodes = [...$nodes, ...$this->inferredParagraphs($document, $run), ...$this->splitHandWrittenParagraph($document, $child)];
+                array_push($nodes, ...$this->inferredParagraphs($document, $run), ...$this->splitHandWrittenParagraph($document, $child));
                 $run = [];
 
                 continue;
@@ -1808,7 +1819,9 @@ class BlockConverter
             }
         }
 
-        return [...$nodes, ...$this->inferredParagraphs($document, $run)];
+        array_push($nodes, ...$this->inferredParagraphs($document, $run));
+
+        return $nodes;
     }
 
     /**

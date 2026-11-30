@@ -31,6 +31,10 @@ trait InfersParagraphs
             'single br is kept' => ['<p>a<br>b</p>', self::paragraph('a<br>b')],
             'blank line is not a boundary' => ["<p>a\n\nb</p>", self::paragraph('a b')],
             'single newline collapses' => ["<p>a\nb</p>", self::paragraph('a b')],
+            'class is kept on every piece' => [
+                '<p class="intro">a<br><br>b</p>',
+                "<!-- wp:paragraph -->\n<p class=\"intro\">a</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:paragraph -->\n<p class=\"intro\">b</p>\n<!-- /wp:paragraph -->",
+            ],
             'newline then double br' => ["<p>a\nb<br><br>c</p>", self::paragraph('a b')."\n\n".self::paragraph('c')],
         ];
     }
@@ -61,6 +65,7 @@ trait InfersParagraphs
                 '<a href="/x">x</a><a href="/y">y</a>',
                 self::paragraph('<a href="/x">x</a><a href="/y">y</a>'),
             ],
+            'newlines split by a comment are a boundary' => ["a\n<!-- x -->\nb", self::paragraph('a')."\n\n".self::paragraph('b')],
             'comment does not end run' => ['foo<!-- x -->bar', self::paragraph('foobar')],
             'double br splits' => ['a<br><br>b', self::paragraph('a')."\n\n".self::paragraph('b')],
             'br with space is one boundary' => ['a<br> <br>b', self::paragraph('a')."\n\n".self::paragraph('b')],
@@ -172,6 +177,14 @@ trait InfersParagraphs
             2,
             substr_count((new BlockConverter("one\n\ntwo"))->convert(), '<!-- wp:custom/p -->'),
         );
+    }
+
+    public function testSplitParagraphKeepsIdOnFirstPieceOnly(): void
+    {
+        $converted = (new BlockConverter('<p id="x">a<br><br>b</p>'))->convert();
+
+        $this->assertSame(1, substr_count($converted, 'id="x"'));
+        $this->assertSame(2, substr_count($converted, '<!-- wp:paragraph'));
     }
 
     /**
