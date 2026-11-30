@@ -23,49 +23,77 @@ trait InfersParagraphs
     /**
      * @return array<string, array{0: string, 1: string}>
      */
+    public static function handWrittenParagraphProvider(): array
+    {
+        return [
+            'double br splits' => ['<p>a<br><br>b</p>', self::paragraph('a')."\n\n".self::paragraph('b')],
+            'double br with space between' => ['<p>a<br> <br>b</p>', self::paragraph('a')."\n\n".self::paragraph('b')],
+            'single br is kept' => ['<p>a<br>b</p>', self::paragraph('a<br>b')],
+            'blank line is not a boundary' => ["<p>a\n\nb</p>", self::paragraph('a b')],
+            'single newline collapses' => ["<p>a\nb</p>", self::paragraph('a b')],
+            'newline then double br' => ["<p>a\nb<br><br>c</p>", self::paragraph('a b')."\n\n".self::paragraph('c')],
+        ];
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string}>
+     */
     public static function inferredParagraphProvider(): array
     {
-        $p = static fn (string $text): string => "<!-- wp:paragraph -->\n<p>{$text}</p>\n<!-- /wp:paragraph -->";
-
         return [
-            'blank line splits' => ["one\n\ntwo", $p('one')."\n\n".$p('two')],
-            'three newlines act as two' => ["one\n\n\n\ntwo", $p('one')."\n\n".$p('two')],
-            'crlf is newline' => ["one\r\n\r\ntwo", $p('one')."\n\n".$p('two')],
-            'blank line with spaces' => ["one\n  \ntwo", $p('one')."\n\n".$p('two')],
-            'single newline becomes br' => ["one\ntwo", $p('one<br>two')],
-            'newline after br is absorbed' => ["a<br>\nb", $p('a<br>b')],
-            'newline before br is absorbed' => ["a\n<br>b", $p('a<br>b')],
-            'newline between inline elements' => ["<b>a</b>\n<i>b</i>", $p('<strong>a</strong><br><em>b</em>')],
-            'leading and trailing newline dropped' => ["\nabc\n", $p('abc')],
-            'newline with spaces is one br' => ["a \t\n  b", $p('a<br>b')],
-            'newline inside hand-written p collapses' => ["<p>a\nb</p>", $p('a b')],
-            'bare text is kept' => ['some text', $p('some text')],
+            'blank line splits' => ["one\n\ntwo", self::paragraph('one')."\n\n".self::paragraph('two')],
+            'three newlines act as two' => ["one\n\n\n\ntwo", self::paragraph('one')."\n\n".self::paragraph('two')],
+            'crlf is newline' => ["one\r\n\r\ntwo", self::paragraph('one')."\n\n".self::paragraph('two')],
+            'blank line with spaces' => ["one\n  \ntwo", self::paragraph('one')."\n\n".self::paragraph('two')],
+            'single newline becomes br' => ["one\ntwo", self::paragraph('one<br>two')],
+            'newline after br is absorbed' => ["a<br>\nb", self::paragraph('a<br>b')],
+            'newline before br is absorbed' => ["a\n<br>b", self::paragraph('a<br>b')],
+            'newline between inline elements' => ["<b>a</b>\n<i>b</i>", self::paragraph('<strong>a</strong><br><em>b</em>')],
+            'leading and trailing newline dropped' => ["\nabc\n", self::paragraph('abc')],
+            'newline with spaces is one br' => ["a \t\n  b", self::paragraph('a<br>b')],
+            'newline inside hand-written p collapses' => ["<p>a\nb</p>", self::paragraph('a b')],
+            'bare text is kept' => ['some text', self::paragraph('some text')],
             'inline element and text merge' => [
                 '<strong>Note:</strong> some text',
-                $p('<strong>Note:</strong> some text'),
+                self::paragraph('<strong>Note:</strong> some text'),
             ],
             'adjacent inline elements merge' => [
                 '<a href="/x">x</a><a href="/y">y</a>',
-                $p('<a href="/x">x</a><a href="/y">y</a>'),
+                self::paragraph('<a href="/x">x</a><a href="/y">y</a>'),
             ],
-            'comment does not end run' => ['foo<!-- x -->bar', $p('foobar')],
-            'double br splits' => ['a<br><br>b', $p('a')."\n\n".$p('b')],
-            'br with space is one boundary' => ['a<br> <br>b', $p('a')."\n\n".$p('b')],
-            'br with newline is one boundary' => ["a<br>\n<br>b", $p('a')."\n\n".$p('b')],
-            'three brs are one boundary' => ['a<br><br><br>b', $p('a')."\n\n".$p('b')],
-            'leading and trailing brs trimmed' => ['<br><br>a<br>', $p('a')],
+            'comment does not end run' => ['foo<!-- x -->bar', self::paragraph('foobar')],
+            'double br splits' => ['a<br><br>b', self::paragraph('a')."\n\n".self::paragraph('b')],
+            'br with space is one boundary' => ['a<br> <br>b', self::paragraph('a')."\n\n".self::paragraph('b')],
+            'br with newline is one boundary' => ["a<br>\n<br>b", self::paragraph('a')."\n\n".self::paragraph('b')],
+            'three brs are one boundary' => ['a<br><br><br>b', self::paragraph('a')."\n\n".self::paragraph('b')],
+            'leading and trailing brs trimmed' => ['<br><br>a<br>', self::paragraph('a')],
             'only breaks produce nothing' => ["<br><br>\n<br>", ''],
-            'nested double br left alone' => ['<em>a<br><br>b</em>', $p('<em>a<br><br>b</em>')],
+            'nested double br left alone' => ['<em>a<br><br>b</em>', self::paragraph('<em>a<br><br>b</em>')],
             'whitespace only produces nothing' => ["\n\n  \n", ''],
             'text around heading' => [
                 "before\n<h2>Title</h2>\nafter",
-                $p('before')."\n\n<!-- wp:heading {\"level\":2} -->\n<h2 class=\"wp-block-heading\">Title</h2>\n<!-- /wp:heading -->\n\n".$p('after'),
+                self::paragraph('before')."\n\n<!-- wp:heading {\"level\":2} -->\n<h2 class=\"wp-block-heading\">Title</h2>\n<!-- /wp:heading -->\n\n".self::paragraph('after'),
             ],
             'container contents unchanged' => [
                 "<blockquote>a\n\nb</blockquote>",
                 "<!-- wp:quote -->\n<blockquote class=\"wp-block-quote\">a b</blockquote>\n<!-- /wp:quote -->",
             ],
         ];
+    }
+
+    #[DataProvider('handWrittenParagraphProvider')]
+    public function testHandWrittenParagraphSplitsOnDoubleBr(string $html, string $expected): void
+    {
+        $this->assertSame($expected, (new BlockConverter($html))->convert());
+    }
+
+    public function testHandWrittenParagraphStaysWhole(): void
+    {
+        $html = '<p>a<br><br>b</p>';
+        $converted = (new BlockConverter($html, inferParagraphs: false))->convert();
+
+        $this->assertSame(1, substr_count($converted, '<!-- wp:paragraph -->'));
+        $this->assertStringContainsString('a<br><br>b', $converted);
     }
 
     public function testInferParagraphsDisabledRestoresPreviousBehavior(): void
@@ -144,5 +172,13 @@ trait InfersParagraphs
             2,
             substr_count((new BlockConverter("one\n\ntwo"))->convert(), '<!-- wp:custom/p -->'),
         );
+    }
+
+    /**
+     * The serialized paragraph block expected for $text.
+     */
+    protected static function paragraph(string $text): string
+    {
+        return "<!-- wp:paragraph -->\n<p>{$text}</p>\n<!-- /wp:paragraph -->";
     }
 }

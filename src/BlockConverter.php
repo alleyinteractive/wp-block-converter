@@ -1624,6 +1624,63 @@ class BlockConverter
     }
 
     /**
+     * Split a hand-written `<p>` on two or more consecutive `<br>` children,
+     * using the same boundary rules as runs. Anything else is returned as is.
+     *
+     * Newlines inside the paragraph are never boundaries and are not turned
+     * into line breaks; they collapse to spaces later, as in any `<p>`.
+     *
+     * @return Node[]
+     */
+    protected function splitHandWrittenParagraph(HTMLDocument $document, Node $node): array
+    {
+        if (! $node instanceof Element || strtolower($node->nodeName) !== 'p' || static::hasMacro('br')) {
+            return [$node];
+        }
+
+        $children = iterator_to_array($node->childNodes);
+        $breaks = 0;
+        $hasBoundary = false;
+
+        foreach ($children as $child) {
+            if (strtolower($child->nodeName) === 'br') {
+                $breaks++;
+                $hasBoundary = $hasBoundary || $breaks >= 2;
+            } elseif ($child->nodeName !== '#text' || trim((string) $child->nodeValue) !== '') {
+                $breaks = 0;
+            }
+        }
+
+        if (! $hasBoundary) {
+            return [$node];
+        }
+
+        foreach ($children as $child) {
+            if ($child->nodeName === '#text' && $child->nodeValue === "\n") {
+                $child->nodeValue = ' ';
+            }
+        }
+
+        $paragraphs = [];
+
+        foreach (static::splitRun($children) as $slice) {
+            $paragraph = $this->inferredParagraph($document, $slice);
+
+            if ($paragraph === null) {
+                continue;
+            }
+
+            foreach ($node->attributes as $attribute) {
+                $paragraph->setAttribute($attribute->nodeName, (string) $attribute->nodeValue);
+            }
+
+            $paragraphs[] = $paragraph;
+        }
+
+        return $paragraphs;
+    }
+
+    /**
      * Split a <p> containing one or more inline images into separate
      * paragraph and image blocks, matching how the block editor splits a
      * pasted inline image out of its surrounding text into its own image
@@ -1717,7 +1774,7 @@ class BlockConverter
             }
 
             if (! $this->isRunContent($child)) {
-                $nodes = [...$nodes, ...$this->inferredParagraphs($document, $run), $child];
+                $nodes = [...$nodes, ...$this->inferredParagraphs($document, $run), ...$this->splitHandWrittenParagraph($document, $child)];
                 $run = [];
 
                 continue;
