@@ -858,7 +858,10 @@ class BlockConverter
      * between content is a line break kept in the paragraph, and one at either
      * edge of a paragraph is dropped.
      *
-     * @param  array<Node|null>  $run  The run's nodes, with null marking a newline boundary.
+     * A lone newline between content, marked by a text node of exactly "\n", is
+     * a line break too, unless it touches a `<br>` that already provides one.
+     *
+     * @param  array<Node|null>  $run  The run's nodes, with null marking a paragraph boundary.
      * @return array<int, Node[]>
      */
     protected static function splitRun(array $run): array
@@ -867,6 +870,7 @@ class BlockConverter
         $current = [];
         $pending = [];
         $breaks = 0;
+        $newline = false;
 
         foreach ($run as $node) {
             if ($node === null) {
@@ -874,6 +878,13 @@ class BlockConverter
                 $current = [];
                 $pending = [];
                 $breaks = 0;
+                $newline = false;
+
+                continue;
+            }
+
+            if ($node->nodeName === '#text' && $node->nodeValue === "\n") {
+                $newline = $breaks === 0;
 
                 continue;
             }
@@ -896,10 +907,17 @@ class BlockConverter
                 $current = [];
             } elseif ($breaks === 1 && static::hasMeaningfulNodes($current)) {
                 array_push($current, ...$pending);
+            } elseif ($newline && $breaks === 0 && static::hasMeaningfulNodes($current)) {
+                $lineBreak = $node->ownerDocument?->createElement('br');
+
+                if ($lineBreak !== null) {
+                    $current[] = $lineBreak;
+                }
             }
 
             $pending = [];
             $breaks = 0;
+            $newline = false;
             $current[] = $node;
         }
 
@@ -1721,8 +1739,14 @@ class BlockConverter
                     $run[] = null;
                 }
 
-                if ($piece !== '') {
-                    $run[] = $document->createTextNode($piece);
+                foreach (preg_split('/[ \t]*\n[ \t]*/', $piece) ?: [] as $lineIndex => $line) {
+                    if ($lineIndex > 0) {
+                        $run[] = $document->createTextNode("\n");
+                    }
+
+                    if ($line !== '') {
+                        $run[] = $document->createTextNode($line);
+                    }
                 }
             }
         }
