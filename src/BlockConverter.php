@@ -199,6 +199,10 @@ class BlockConverter
      *                                        Images are left untouched (no sideloading) unless an uploader is
      *                                        supplied here — e.g. `new WordPressImageUploader()` to sideload into
      *                                        the WordPress media library.
+     * @param  bool  $inferParagraphs  Whether to infer paragraphs from top-level runs of text and inline
+     *                                 elements, splitting at blank lines. Pass false to restore the 2.0.0
+     *                                 behavior, where bare top-level text is dropped and each top-level
+     *                                 inline element becomes its own paragraph.
      */
     public function __construct(
         public string $html,
@@ -210,6 +214,7 @@ class BlockConverter
         protected ?Closure $onSideloadedImage = null,
         protected ?Closure $onSanitizedImageUrl = null,
         protected ?ImageUploader $uploader = null,
+        protected bool $inferParagraphs = true,
     ) {}
 
     /**
@@ -320,11 +325,7 @@ class BlockConverter
 
         $html = [];
 
-        foreach ($content->item(0)->childNodes as $node) {
-            if ($node->nodeName === '#text' || $node->nodeType === XML_COMMENT_NODE) {
-                continue;
-            }
-
+        foreach ($this->topLevelNodes($content->item(0)) as $node) {
             $block = (string) $this->convertNode($node);
 
             $skipMinifyBlock = false;
@@ -1164,6 +1165,27 @@ class BlockConverter
     }
 
     /**
+     * Build an inferred paragraph from a slice of a run, or null if it has no content.
+     *
+     * @param  Node[]  $nodes  The text and inline nodes making up the paragraph.
+     */
+    protected function inferredParagraph(HTMLDocument $document, array $nodes): ?Element
+    {
+        $paragraph = $document->createElement('p');
+        $hasContent = false;
+
+        foreach ($nodes as $node) {
+            if ($node->nodeName !== '#text' || trim((string) $node->nodeValue) !== '') {
+                $hasContent = true;
+            }
+
+            $paragraph->appendChild($node);
+        }
+
+        return $hasContent ? $paragraph : null;
+    }
+
+    /**
      * Check if $node is itself an `<a>` whose only meaningful child is an `<img>` — i.e.
      * an anchor wrapping a single image, such as `<a href="..."><img ...></a>`.
      *
@@ -1178,6 +1200,24 @@ class BlockConverter
         $children = static::significantChildNodes($node);
 
         return count($children) === 1 && strtolower($children[0]->nodeName) === 'img';
+    }
+
+    /**
+     * Whether a top-level node can be part of a run of inferred paragraph
+     * content: text, or an inline element that has no registered macro and
+     * is not an anchor-wrapped image.
+     */
+    protected function isRunContent(Node $node): bool
+    {
+        if ($node->nodeName === '#text') {
+            return true;
+        }
+
+        $tagName = strtolower($node->nodeName);
+
+        return in_array($tagName, self::INLINE_TAGS, true)
+            && ! static::hasMacro($tagName)
+            && ! $this->isAnchorWrappedImage($node);
     }
 
     /**
@@ -1527,6 +1567,91 @@ class BlockConverter
                 array_map(fn (Block $block) => $this->minifyBlock((string) $block), $blocks)
             ),
         );
+    }
+
+    /**
+     * Get the top-level nodes to convert, in order.
+     *
+     * With paragraph inference on, each run of adjacent text and inline
+     * elements is replaced by one or more synthetic `<p>` elements, split at
+     * two or more newlines. Comments are dropped without ending a run. With
+     * it off, text and comments are skipped and every element is returned as is.
+     *
+     * @return Node[]
+     */
+    protected function topLevelNodes(Node $body): array
+    {
+        $children = iterator_to_array($body->childNodes);
+        $document = $body->ownerDocument;
+
+        if (! $this->inferParagraphs || ! $document instanceof HTMLDocument) {
+            return array_values(array_filter(
+                $children,
+                static fn (Node $node): bool => $node->nodeName !== '#text' && $node->nodeType !== XML_COMMENT_NODE,
+            ));
+        }
+
+        $nodes = [];
+        $current = [];
+        $paragraphs = [];
+
+        $endParagraph = function () use (&$current, &$paragraphs): void {
+            $paragraphs[] = $current;
+            $current = [];
+        };
+
+        $endRun = function () use (&$nodes, &$current, &$paragraphs, $document): void {
+            $paragraphs[] = $current;
+
+            foreach ($paragraphs as $slice) {
+                $paragraph = $this->inferredParagraph($document, $slice);
+
+                if ($paragraph !== null) {
+                    $nodes[] = $paragraph;
+                }
+            }
+
+            $current = [];
+            $paragraphs = [];
+        };
+
+        foreach ($children as $child) {
+            if ($child->nodeType === XML_COMMENT_NODE) {
+                continue;
+            }
+
+            if (! $this->isRunContent($child)) {
+                $endRun();
+                $nodes[] = $child;
+
+                continue;
+            }
+
+            if ($child->nodeName !== '#text') {
+                $current[] = $child;
+
+                continue;
+            }
+
+            $pieces = preg_split(
+                '/[ \t]*\n(?:[ \t]*\n)+[ \t]*/',
+                str_replace("\r\n", "\n", (string) $child->nodeValue),
+            ) ?: [];
+
+            foreach ($pieces as $index => $piece) {
+                if ($index > 0) {
+                    $endParagraph();
+                }
+
+                if ($piece !== '') {
+                    $current[] = $document->createTextNode($piece);
+                }
+            }
+        }
+
+        $endRun();
+
+        return $nodes;
     }
 
     /**

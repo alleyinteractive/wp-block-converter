@@ -9,6 +9,7 @@ namespace Alley\WP\BlockConverter\Tests\Standalone\Feature;
 use Alley\WP\BlockConverter\Tests\Shared\Concerns\ConvertsRepresentativeHtml;
 use Alley\WP\BlockConverter\Tests\Shared\Concerns\ConvertsUrlsToEmbeds;
 use Alley\WP\BlockConverter\Tests\Shared\Concerns\ExercisesConstructorCallbacks;
+use Alley\WP\BlockConverter\Tests\Shared\Concerns\InfersParagraphs;
 use Alley\WP\BlockConverter\Tests\Shared\Concerns\SupportsMacros;
 use Alley\WP\BlockConverter\Tests\Standalone\TestCase;
 
@@ -26,5 +27,6 @@ class BlockConverterTest extends TestCase
     use ConvertsRepresentativeHtml;
     use ConvertsUrlsToEmbeds;
     use ExercisesConstructorCallbacks;
+    use InfersParagraphs;
     use SupportsMacros;
 }

@@ -1,0 +1,135 @@
+<?php
+
+/**
+ * Trait InfersParagraphs
+ */
+
+namespace Alley\WP\BlockConverter\Tests\Shared\Concerns;
+
+use Alley\WP\BlockConverter\Block;
+use Alley\WP\BlockConverter\BlockConverter;
+use Dom\Node;
+use PHPUnit\Framework\Attributes\DataProvider;
+
+/**
+ * Paragraph inference from top-level runs of text and inline elements —
+ * pure PHP, so shared between the WordPress and standalone suites.
+ *
+ * Macros registered here are flushed by SupportsMacros::tearDown(), which is
+ * mixed into every class that uses this trait.
+ */
+trait InfersParagraphs
+{
+    /**
+     * @return array<string, array{0: string, 1: string}>
+     */
+    public static function inferredParagraphProvider(): array
+    {
+        $p = static fn (string $text): string => "<!-- wp:paragraph -->\n<p>{$text}</p>\n<!-- /wp:paragraph -->";
+
+        return [
+            'blank line splits' => ["one\n\ntwo", $p('one')."\n\n".$p('two')],
+            'three newlines act as two' => ["one\n\n\n\ntwo", $p('one')."\n\n".$p('two')],
+            'crlf is newline' => ["one\r\n\r\ntwo", $p('one')."\n\n".$p('two')],
+            'blank line with spaces' => ["one\n  \ntwo", $p('one')."\n\n".$p('two')],
+            'single newline stays in paragraph' => ["one\ntwo", $p('one two')],
+            'bare text is kept' => ['some text', $p('some text')],
+            'inline element and text merge' => [
+                '<strong>Note:</strong> some text',
+                $p('<strong>Note:</strong> some text'),
+            ],
+            'adjacent inline elements merge' => [
+                '<a href="/x">x</a><a href="/y">y</a>',
+                $p('<a href="/x">x</a><a href="/y">y</a>'),
+            ],
+            'comment does not end run' => ['foo<!-- x -->bar', $p('foobar')],
+            'whitespace only produces nothing' => ["\n\n  \n", ''],
+            'text around heading' => [
+                "before\n<h2>Title</h2>\nafter",
+                $p('before')."\n\n<!-- wp:heading {\"level\":2} -->\n<h2 class=\"wp-block-heading\">Title</h2>\n<!-- /wp:heading -->\n\n".$p('after'),
+            ],
+            'container contents unchanged' => [
+                "<blockquote>a\n\nb</blockquote>",
+                "<!-- wp:quote -->\n<blockquote class=\"wp-block-quote\">a b</blockquote>\n<!-- /wp:quote -->",
+            ],
+        ];
+    }
+
+    public function testInferParagraphsDisabledRestoresPreviousBehavior(): void
+    {
+        $this->assertSame('', (new BlockConverter("one\n\ntwo", inferParagraphs: false))->convert());
+
+        $converted = (new BlockConverter('<strong>Note:</strong> text', inferParagraphs: false))->convert();
+
+        $this->assertStringContainsString('<strong>Note:</strong>', $converted);
+        $this->assertStringNotContainsString('text', $converted);
+    }
+
+    public function testInferParagraphsIsLastConstructorArgumentAndDefaultsOn(): void
+    {
+        $parameters = (new \ReflectionClass(BlockConverter::class))->getConstructor()?->getParameters() ?? [];
+        $last = end($parameters);
+
+        $this->assertNotFalse($last);
+        $this->assertSame('inferParagraphs', $last->getName());
+        $this->assertTrue($last->getDefaultValue());
+    }
+
+    #[DataProvider('inferredParagraphProvider')]
+    public function testInferredParagraphs(string $html, string $expected): void
+    {
+        $this->assertSame($expected, (new BlockConverter($html))->convert());
+    }
+
+    public function testInferredParagraphWithOnlyEmbedUrlBecomesEmbed(): void
+    {
+        $converted = (new BlockConverter("intro\n\nhttps://www.youtube.com/watch?v=abc123\n\noutro"))->convert();
+
+        $this->assertStringContainsString('<!-- wp:embed', $converted);
+        $this->assertSame(2, substr_count($converted, '<!-- wp:paragraph -->'));
+    }
+
+    public function testListAndImageEndRun(): void
+    {
+        $converted = (new BlockConverter("a\n<ul><li>x</li></ul>\nb\n<img src=\"https://example.com/a.png\" alt=\"\">\nc"))->convert();
+
+        $this->assertSame(3, substr_count($converted, '<!-- wp:paragraph -->'));
+        $this->assertStringContainsString('<!-- wp:list -->', $converted);
+        $this->assertStringContainsString('<!-- wp:image', $converted);
+    }
+
+    public function testMacroOnInlineTagEndsRunAndOwnsElement(): void
+    {
+        BlockConverter::macro('a', fn (Node $node): Block => new Block(blockName: 'custom/link', content: 'LINK'));
+
+        $converted = (new BlockConverter('before <a href="/x">x</a> after'))->convert();
+
+        $this->assertStringContainsString('<!-- wp:custom/link -->', $converted);
+        $this->assertSame(2, substr_count($converted, '<!-- wp:paragraph -->'));
+    }
+
+    public function testParagraphMacroAndOnBlockSeeInferredParagraphs(): void
+    {
+        $seen = [];
+
+        $converter = new BlockConverter(
+            "one\n\ntwo",
+            onBlock: function (?Block $block, Node $node) use (&$seen): ?Block {
+                $seen[] = strtolower($node->nodeName);
+
+                return $block;
+            },
+        );
+
+        $converter->convert();
+
+        $this->assertSame(['p', 'p'], $seen);
+
+        BlockConverter::macro('p', fn (Node $node): Block => new Block(blockName: 'custom/p', content: 'X'));
+
+        $this->assertSame(
+            2,
+            substr_count((new BlockConverter("one\n\ntwo"))->convert(), '<!-- wp:custom/p -->'),
+        );
+    }
+}
