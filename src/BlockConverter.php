@@ -716,6 +716,22 @@ class BlockConverter
     }
 
     /**
+     * Whether any node is an element or text that is not only whitespace.
+     *
+     * @param  Node[]  $nodes  The nodes.
+     */
+    protected static function hasMeaningfulNodes(array $nodes): bool
+    {
+        foreach ($nodes as $node) {
+            if ($node->nodeName !== '#text' || trim((string) $node->nodeValue) !== '') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Rename every `<b>` element to `<strong>` and `<i>` to `<em>`, matching
      * how the block editor's own paste handler (`@wordpress/blocks`'
      * `rawHandler()`, which this class otherwise mirrors — see the class
@@ -832,6 +848,64 @@ class BlockConverter
         }
 
         return $children;
+    }
+
+    /**
+     * Split a run into paragraph slices at boundaries.
+     *
+     * Top-level `<br>` elements, and whitespace between them, are held until
+     * the next content shows what they are: two or more are a boundary, one
+     * between content is a line break kept in the paragraph, and one at either
+     * edge of a paragraph is dropped.
+     *
+     * @param  array<Node|null>  $run  The run's nodes, with null marking a newline boundary.
+     * @return array<int, Node[]>
+     */
+    protected static function splitRun(array $run): array
+    {
+        $paragraphs = [];
+        $current = [];
+        $pending = [];
+        $breaks = 0;
+
+        foreach ($run as $node) {
+            if ($node === null) {
+                $paragraphs[] = $current;
+                $current = [];
+                $pending = [];
+                $breaks = 0;
+
+                continue;
+            }
+
+            if (strtolower($node->nodeName) === 'br') {
+                $pending[] = $node;
+                $breaks++;
+
+                continue;
+            }
+
+            if ($breaks > 0 && $node->nodeName === '#text' && trim((string) $node->nodeValue) === '') {
+                $pending[] = $node;
+
+                continue;
+            }
+
+            if ($breaks >= 2) {
+                $paragraphs[] = $current;
+                $current = [];
+            } elseif ($breaks === 1 && static::hasMeaningfulNodes($current)) {
+                array_push($current, ...$pending);
+            }
+
+            $pending = [];
+            $breaks = 0;
+            $current[] = $node;
+        }
+
+        $paragraphs[] = $current;
+
+        return $paragraphs;
     }
 
     /**
@@ -1186,6 +1260,27 @@ class BlockConverter
     }
 
     /**
+     * Turn a run into inferred paragraph elements, dropping any left empty.
+     *
+     * @param  array<Node|null>  $run  The run's nodes, with null marking a newline boundary.
+     * @return Element[]
+     */
+    protected function inferredParagraphs(HTMLDocument $document, array $run): array
+    {
+        $paragraphs = [];
+
+        foreach (static::splitRun($run) as $slice) {
+            $paragraph = $this->inferredParagraph($document, $slice);
+
+            if ($paragraph !== null) {
+                $paragraphs[] = $paragraph;
+            }
+        }
+
+        return $paragraphs;
+    }
+
+    /**
      * Check if $node is itself an `<a>` whose only meaningful child is an `<img>` — i.e.
      * an anchor wrapping a single image, such as `<a href="..."><img ...></a>`.
      *
@@ -1214,6 +1309,10 @@ class BlockConverter
         }
 
         $tagName = strtolower($node->nodeName);
+
+        if ($tagName === 'br') {
+            return ! static::hasMacro($tagName);
+        }
 
         return in_array($tagName, self::INLINE_TAGS, true)
             && ! static::hasMacro($tagName)
@@ -1592,28 +1691,7 @@ class BlockConverter
         }
 
         $nodes = [];
-        $current = [];
-        $paragraphs = [];
-
-        $endParagraph = function () use (&$current, &$paragraphs): void {
-            $paragraphs[] = $current;
-            $current = [];
-        };
-
-        $endRun = function () use (&$nodes, &$current, &$paragraphs, $document): void {
-            $paragraphs[] = $current;
-
-            foreach ($paragraphs as $slice) {
-                $paragraph = $this->inferredParagraph($document, $slice);
-
-                if ($paragraph !== null) {
-                    $nodes[] = $paragraph;
-                }
-            }
-
-            $current = [];
-            $paragraphs = [];
-        };
+        $run = [];
 
         foreach ($children as $child) {
             if ($child->nodeType === XML_COMMENT_NODE) {
@@ -1621,14 +1699,14 @@ class BlockConverter
             }
 
             if (! $this->isRunContent($child)) {
-                $endRun();
-                $nodes[] = $child;
+                $nodes = [...$nodes, ...$this->inferredParagraphs($document, $run), $child];
+                $run = [];
 
                 continue;
             }
 
             if ($child->nodeName !== '#text') {
-                $current[] = $child;
+                $run[] = $child;
 
                 continue;
             }
@@ -1640,18 +1718,16 @@ class BlockConverter
 
             foreach ($pieces as $index => $piece) {
                 if ($index > 0) {
-                    $endParagraph();
+                    $run[] = null;
                 }
 
                 if ($piece !== '') {
-                    $current[] = $document->createTextNode($piece);
+                    $run[] = $document->createTextNode($piece);
                 }
             }
         }
 
-        $endRun();
-
-        return $nodes;
+        return [...$nodes, ...$this->inferredParagraphs($document, $run)];
     }
 
     /**

@@ -43,6 +43,13 @@ trait InfersParagraphs
                 $p('<a href="/x">x</a><a href="/y">y</a>'),
             ],
             'comment does not end run' => ['foo<!-- x -->bar', $p('foobar')],
+            'double br splits' => ['a<br><br>b', $p('a')."\n\n".$p('b')],
+            'br with space is one boundary' => ['a<br> <br>b', $p('a')."\n\n".$p('b')],
+            'br with newline is one boundary' => ["a<br>\n<br>b", $p('a')."\n\n".$p('b')],
+            'three brs are one boundary' => ['a<br><br><br>b', $p('a')."\n\n".$p('b')],
+            'leading and trailing brs trimmed' => ['<br><br>a<br>', $p('a')],
+            'only breaks produce nothing' => ["<br><br>\n<br>", ''],
+            'nested double br left alone' => ['<em>a<br><br>b</em>', $p('<em>a<br><br>b</em>')],
             'whitespace only produces nothing' => ["\n\n  \n", ''],
             'text around heading' => [
                 "before\n<h2>Title</h2>\nafter",
