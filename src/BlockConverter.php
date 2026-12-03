@@ -1264,17 +1264,12 @@ class BlockConverter
     protected function inferredParagraph(HTMLDocument $document, array $nodes): ?Element
     {
         $paragraph = $document->createElement('p');
-        $hasContent = false;
 
         foreach ($nodes as $node) {
-            if ($node->nodeName !== '#text' || trim((string) $node->nodeValue) !== '') {
-                $hasContent = true;
-            }
-
             $paragraph->appendChild($node);
         }
 
-        return $hasContent ? $paragraph : null;
+        return static::hasMeaningfulNodes($nodes) ? $paragraph : null;
     }
 
     /**
