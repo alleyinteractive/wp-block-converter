@@ -31,6 +31,36 @@ $converter = new BlockConverter( '<p>Some HTML</p>' );
 $blocks = $converter->convert(); // Returns a string of converted blocks.
 ```
 
+### Paragraph Inference
+
+Source HTML often has no `<p>` tags and separates paragraphs with blank lines or consecutive
+`<br>` elements instead. By default, `BlockConverter` turns top-level text, inline elements and
+`<br>`s into paragraph blocks:
+
+- Two or more newlines, or two or more consecutive `<br>` elements, start a new paragraph.
+- A single newline inside one of those paragraphs becomes a `<br>`.
+- Inline elements stay in the paragraph that contains them, and bare top-level text is kept.
+- A block-level element (list, heading, image, table, an element with a registered macro, and so
+  on) ends the run, so text on either side becomes separate paragraphs.
+- A hand-written `<p>` is split on consecutive `<br>`s but not on blank lines.
+- Text inside containers such as `<blockquote>`, `<li>` and `<div>` is converted as before.
+
+Each inferred paragraph is converted as a hand-written `<p>` would be, so `p` macros, `onBlock` and
+embed detection apply to it.
+
+```php
+$converter = new BlockConverter( "First paragraph.\n\nSecond paragraph,\nwith a line break." );
+
+$converter->convert(); // Two paragraph blocks.
+```
+
+**This changed the default in 2.1.0.** To get 2.0.0 output, where bare top-level text is dropped and
+each top-level inline element becomes its own paragraph, pass `inferParagraphs: false`:
+
+```php
+$converter = new BlockConverter( $html, inferParagraphs: false );
+```
+
 ### Logging
 
 Pass a PSR-3 `LoggerInterface` into the `logger` constructor parameter to receive error-level log

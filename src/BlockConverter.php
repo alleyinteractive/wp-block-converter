@@ -199,6 +199,10 @@ class BlockConverter
      *                                        Images are left untouched (no sideloading) unless an uploader is
      *                                        supplied here — e.g. `new WordPressImageUploader()` to sideload into
      *                                        the WordPress media library.
+     * @param  bool  $inferParagraphs  Whether to infer paragraphs from top-level runs of text and inline
+     *                                 elements, splitting at blank lines. Pass false to restore the 2.0.0
+     *                                 behavior, where bare top-level text is dropped and each top-level
+     *                                 inline element becomes its own paragraph.
      */
     public function __construct(
         public string $html,
@@ -210,6 +214,7 @@ class BlockConverter
         protected ?Closure $onSideloadedImage = null,
         protected ?Closure $onSanitizedImageUrl = null,
         protected ?ImageUploader $uploader = null,
+        protected bool $inferParagraphs = true,
     ) {}
 
     /**
@@ -320,11 +325,7 @@ class BlockConverter
 
         $html = [];
 
-        foreach ($content->item(0)->childNodes as $node) {
-            if ($node->nodeName === '#text' || $node->nodeType === XML_COMMENT_NODE) {
-                continue;
-            }
-
+        foreach ($this->topLevelNodes($content->item(0)) as $node) {
             $block = (string) $this->convertNode($node);
 
             $skipMinifyBlock = false;
@@ -715,6 +716,22 @@ class BlockConverter
     }
 
     /**
+     * Whether any node is an element or text that is not only whitespace.
+     *
+     * @param  Node[]  $nodes  The nodes.
+     */
+    protected static function hasMeaningfulNodes(array $nodes): bool
+    {
+        foreach ($nodes as $node) {
+            if ($node->nodeName !== '#text' || trim((string) $node->nodeValue) !== '') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Rename every `<b>` element to `<strong>` and `<i>` to `<em>`, matching
      * how the block editor's own paste handler (`@wordpress/blocks`'
      * `rawHandler()`, which this class otherwise mirrors — see the class
@@ -831,6 +848,82 @@ class BlockConverter
         }
 
         return $children;
+    }
+
+    /**
+     * Split a run into paragraph slices at boundaries.
+     *
+     * Top-level `<br>` elements, and whitespace between them, are held until
+     * the next content shows what they are: two or more are a boundary, one
+     * between content is a line break kept in the paragraph, and one at either
+     * edge of a paragraph is dropped.
+     *
+     * A lone newline between content, marked by a text node of exactly "\n", is
+     * a line break too, unless it touches a `<br>` that already provides one.
+     *
+     * @param  array<Node|null>  $run  The run's nodes, with null marking a paragraph boundary.
+     * @return array<int, Node[]>
+     */
+    protected static function splitRun(array $run): array
+    {
+        $paragraphs = [];
+        $current = [];
+        $pending = [];
+        $breaks = 0;
+        $newline = false;
+
+        foreach ($run as $node) {
+            if ($node === null) {
+                $paragraphs[] = $current;
+                $current = [];
+                $pending = [];
+                $breaks = 0;
+                $newline = false;
+
+                continue;
+            }
+
+            if ($node->nodeName === '#text' && $node->nodeValue === "\n") {
+                $newline = $breaks === 0;
+
+                continue;
+            }
+
+            if (strtolower($node->nodeName) === 'br') {
+                $pending[] = $node;
+                $breaks++;
+
+                continue;
+            }
+
+            if ($breaks > 0 && $node->nodeName === '#text' && trim((string) $node->nodeValue) === '') {
+                $pending[] = $node;
+
+                continue;
+            }
+
+            if ($breaks >= 2) {
+                $paragraphs[] = $current;
+                $current = [];
+            } elseif ($breaks === 1 && static::hasMeaningfulNodes($current)) {
+                array_push($current, ...$pending);
+            } elseif ($newline && $breaks === 0 && static::hasMeaningfulNodes($current)) {
+                $lineBreak = $node->ownerDocument?->createElement('br');
+
+                if ($lineBreak !== null) {
+                    $current[] = $lineBreak;
+                }
+            }
+
+            $pending = [];
+            $breaks = 0;
+            $newline = false;
+            $current[] = $node;
+        }
+
+        $paragraphs[] = $current;
+
+        return $paragraphs;
     }
 
     /**
@@ -1164,6 +1257,43 @@ class BlockConverter
     }
 
     /**
+     * Build an inferred paragraph from a slice of a run, or null if it has no content.
+     *
+     * @param  Node[]  $nodes  The text and inline nodes making up the paragraph.
+     */
+    protected function inferredParagraph(HTMLDocument $document, array $nodes): ?Element
+    {
+        $paragraph = $document->createElement('p');
+
+        foreach ($nodes as $node) {
+            $paragraph->appendChild($node);
+        }
+
+        return static::hasMeaningfulNodes($nodes) ? $paragraph : null;
+    }
+
+    /**
+     * Turn a run into inferred paragraph elements, dropping any left empty.
+     *
+     * @param  array<Node|null>  $run  The run's nodes, with null marking a newline boundary.
+     * @return Element[]
+     */
+    protected function inferredParagraphs(HTMLDocument $document, array $run): array
+    {
+        $paragraphs = [];
+
+        foreach (static::splitRun($run) as $slice) {
+            $paragraph = $this->inferredParagraph($document, $slice);
+
+            if ($paragraph !== null) {
+                $paragraphs[] = $paragraph;
+            }
+        }
+
+        return $paragraphs;
+    }
+
+    /**
      * Check if $node is itself an `<a>` whose only meaningful child is an `<img>` — i.e.
      * an anchor wrapping a single image, such as `<a href="..."><img ...></a>`.
      *
@@ -1178,6 +1308,28 @@ class BlockConverter
         $children = static::significantChildNodes($node);
 
         return count($children) === 1 && strtolower($children[0]->nodeName) === 'img';
+    }
+
+    /**
+     * Whether a top-level node can be part of a run of inferred paragraph
+     * content: text, or an inline element that has no registered macro and
+     * is not an anchor-wrapped image.
+     */
+    protected function isRunContent(Node $node): bool
+    {
+        if ($node->nodeName === '#text') {
+            return true;
+        }
+
+        $tagName = strtolower($node->nodeName);
+
+        if ($tagName === 'br') {
+            return ! static::hasMacro($tagName);
+        }
+
+        return in_array($tagName, self::INLINE_TAGS, true)
+            && ! static::hasMacro($tagName)
+            && ! $this->isAnchorWrappedImage($node);
     }
 
     /**
@@ -1467,6 +1619,68 @@ class BlockConverter
     }
 
     /**
+     * Split a hand-written `<p>` on two or more consecutive `<br>` children,
+     * using the same boundary rules as runs. Anything else is returned as is.
+     *
+     * Newlines inside the paragraph are never boundaries and are not turned
+     * into line breaks; they collapse to spaces later, as in any `<p>`.
+     *
+     * @return Node[]
+     */
+    protected function splitHandWrittenParagraph(HTMLDocument $document, Node $node): array
+    {
+        if (! $node instanceof Element || strtolower($node->nodeName) !== 'p' || static::hasMacro('br')) {
+            return [$node];
+        }
+
+        $children = iterator_to_array($node->childNodes);
+        $breaks = 0;
+        $hasBoundary = false;
+
+        foreach ($children as $child) {
+            if (strtolower($child->nodeName) === 'br') {
+                $breaks++;
+                $hasBoundary = $hasBoundary || $breaks >= 2;
+            } elseif ($child->nodeName !== '#text' || trim((string) $child->nodeValue) !== '') {
+                $breaks = 0;
+            }
+        }
+
+        if (! $hasBoundary) {
+            return [$node];
+        }
+
+        foreach ($children as $child) {
+            if ($child->nodeName === '#text' && $child->nodeValue === "\n") {
+                $child->nodeValue = ' ';
+            }
+        }
+
+        $paragraphs = [];
+
+        foreach (static::splitRun($children) as $slice) {
+            $paragraph = $this->inferredParagraph($document, $slice);
+
+            if ($paragraph === null) {
+                continue;
+            }
+
+            foreach ($node->attributes as $attribute) {
+                // An id must stay unique, so only the first piece keeps it.
+                if (strtolower($attribute->nodeName) === 'id' && $paragraphs !== []) {
+                    continue;
+                }
+
+                $paragraph->setAttribute($attribute->nodeName, (string) $attribute->nodeValue);
+            }
+
+            $paragraphs[] = $paragraph;
+        }
+
+        return $paragraphs;
+    }
+
+    /**
      * Split a <p> containing one or more inline images into separate
      * paragraph and image blocks, matching how the block editor splits a
      * pasted inline image out of its surrounding text into its own image
@@ -1527,6 +1741,82 @@ class BlockConverter
                 array_map(fn (Block $block) => $this->minifyBlock((string) $block), $blocks)
             ),
         );
+    }
+
+    /**
+     * Get the top-level nodes to convert, in order.
+     *
+     * With paragraph inference on, each run of adjacent text and inline
+     * elements is replaced by one or more synthetic `<p>` elements, split at
+     * two or more newlines. Comments are dropped without ending a run. With
+     * it off, text and comments are skipped and every element is returned as is.
+     *
+     * @return Node[]
+     */
+    protected function topLevelNodes(Node $body): array
+    {
+        $children = iterator_to_array($body->childNodes);
+        $document = $body->ownerDocument;
+
+        if (! $this->inferParagraphs || ! $document instanceof HTMLDocument) {
+            return array_values(array_filter(
+                $children,
+                static fn (Node $node): bool => $node->nodeName !== '#text' && $node->nodeType !== XML_COMMENT_NODE,
+            ));
+        }
+
+        // Drop comments and merge the text on either side, so newlines split
+        // by a comment count together.
+        foreach ($children as $child) {
+            if ($child->nodeType === XML_COMMENT_NODE) {
+                $body->removeChild($child);
+            }
+        }
+
+        $body->normalize();
+
+        $nodes = [];
+        $run = [];
+
+        foreach (iterator_to_array($body->childNodes) as $child) {
+            if (! $this->isRunContent($child)) {
+                array_push($nodes, ...$this->inferredParagraphs($document, $run), ...$this->splitHandWrittenParagraph($document, $child));
+                $run = [];
+
+                continue;
+            }
+
+            if ($child->nodeName !== '#text') {
+                $run[] = $child;
+
+                continue;
+            }
+
+            $pieces = preg_split(
+                '/[ \t]*\n(?:[ \t]*\n)+[ \t]*/',
+                str_replace("\r\n", "\n", (string) $child->nodeValue),
+            ) ?: [];
+
+            foreach ($pieces as $index => $piece) {
+                if ($index > 0) {
+                    $run[] = null;
+                }
+
+                foreach (preg_split('/[ \t]*\n[ \t]*/', $piece) ?: [] as $lineIndex => $line) {
+                    if ($lineIndex > 0) {
+                        $run[] = $document->createTextNode("\n");
+                    }
+
+                    if ($line !== '') {
+                        $run[] = $document->createTextNode($line);
+                    }
+                }
+            }
+        }
+
+        array_push($nodes, ...$this->inferredParagraphs($document, $run));
+
+        return $nodes;
     }
 
     /**

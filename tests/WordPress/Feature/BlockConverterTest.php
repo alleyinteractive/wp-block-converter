@@ -10,6 +10,7 @@ use Alley\WP\BlockConverter\BlockConverter;
 use Alley\WP\BlockConverter\Tests\Shared\Concerns\ConvertsRepresentativeHtml;
 use Alley\WP\BlockConverter\Tests\Shared\Concerns\ConvertsUrlsToEmbeds;
 use Alley\WP\BlockConverter\Tests\Shared\Concerns\ExercisesConstructorCallbacks;
+use Alley\WP\BlockConverter\Tests\Shared\Concerns\InfersParagraphs;
 use Alley\WP\BlockConverter\Tests\Shared\Concerns\SupportsMacros;
 use Alley\WP\BlockConverter\Tests\WordPress\TestCase;
 use Alley\WP\BlockConverter\WordPressImageUploader;
@@ -32,6 +33,7 @@ class BlockConverterTest extends TestCase
     use ConvertsRepresentativeHtml;
     use ConvertsUrlsToEmbeds;
     use ExercisesConstructorCallbacks;
+    use InfersParagraphs;
     use Prevent_Remote_Requests;
     use Refresh_Database;
     use SupportsMacros;

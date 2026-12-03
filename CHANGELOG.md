@@ -3,6 +3,60 @@
 
 All notable changes to `WP Block Converter` will be documented in this file.
 
+## 2.1.0
+
+### Changed
+
+- **Paragraphs are now inferred by default.** Top-level runs of text, inline elements and `<br>`
+  elements are split into paragraph blocks at blank lines (two or more newlines) and at two or
+  more consecutive `<br>` elements. A single newline inside an inferred paragraph becomes a
+  `<br>`. See `docs/adr/0003-infer-paragraphs-by-default.md`.
+- Bare top-level text is no longer dropped.
+- Runs replace the old per-element promotion of top-level inline tags: adjacent inline elements
+  and the text beside them now share one paragraph instead of each inline element becoming its
+  own paragraph.
+- A hand-written `<p>` containing two or more consecutive `<br>` elements is split into several
+  paragraph blocks.
+
+### Added
+
+- `inferParagraphs` constructor argument (last, default `true`). Pass `false` to restore the
+  2.0.0 output.
+
+## 2.0.0
+
+WordPress is now optional. See [Upgrading from v1.x](README.md#upgrading-from-v1x) for migration
+details.
+
+### Changed
+
+- **Breaking:** PHP 8.4 or later is required, and HTML is parsed with `Dom\HTMLDocument` instead
+  of `DOMDocument`.
+- **Breaking:** `BlockConverter` no longer requires WordPress to be loaded and no longer calls
+  `wp_oembed_get()`. Rich embeds come from a static provider table.
+- **Breaking:** The `wp_block_converter_*` filters and actions are replaced by optional closure
+  constructor parameters (`onBlock`, `onDocumentHtml`, `onSkipMinifyBlock`,
+  `onPreSideloadImage`, `onSideloadedImage`, `onSanitizedImageUrl`).
+- **Breaking:** Image sideloading is driven by an `ImageUploader` implementation passed as
+  `uploader`, replacing the `sideload_images` parameter. `WordPressImageUploader` sideloads into
+  the media library. Images are left untouched when no uploader is supplied.
+- **Breaking:** Macros use Illuminate's `Macroable` instead of Mantle's. The `macro()` API is the
+  same.
+- **Breaking:** Classes, methods, properties and variables follow PSR-12 (StudlyCaps and
+  camelCase), and the namespace root moved from `Alley\WP\Block_Converter` to
+  `Alley\WP\BlockConverter`. `Concerns\Listens_For_Attachments` and `src/helpers.php` were
+  removed.
+- Block output now matches WordPress's own block formats exactly.
+- `srcset` and `sizes` are now removed from converted images.
+- `b` and `i` are normalized to `strong` and `em`, and leading and trailing whitespace is fixed.
+- Unnecessary paragraph tags are no longer created in child content.
+- Development tooling: PHP_CodeSniffer was replaced with Laravel Pint, and the tests were split into standalone and WordPress
+  suites that share their coverage.
+
+### Added
+
+- `table` elements are now converted to table blocks.
+
 ## 1.8.2
 
 ### Changed
