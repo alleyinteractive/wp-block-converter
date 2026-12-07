@@ -24,7 +24,7 @@
     "require-dev": {
         "laravel/pint": "^1.30",
         "mantle-framework/testkit": "^1.22",
-        "php-stubs/wp-cli-stubs": "^2.12",
+        "php-stubs/wp-cli-stubs": "^2.12 || ^3.0",
         "szepeviktor/phpstan-wordpress": "^2.0"
     },
     "config": {
