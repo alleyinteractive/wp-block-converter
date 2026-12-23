@@ -308,6 +308,74 @@ HTML,
     }
 
     /**
+     * Data provider of HTML whose text contains encoded characters.
+     *
+     * @return array<string, array{0: string, 1: string}> Each item is
+     *                                                    [ $html, $expected ]
+     *                                                    matching
+     *                                                    testEncodedTextStaysText()'s parameters.
+     */
+    public static function encodedTextDataProvider(): array
+    {
+        return [
+            'list item' => [
+                '<ul><li>Use &lt;b&gt; for bold</li></ul>',
+                <<<'HTML'
+<!-- wp:list -->
+<ul class="wp-block-list"><!-- wp:list-item -->
+<li>Use &lt;b&gt; for bold</li>
+<!-- /wp:list-item --></ul>
+<!-- /wp:list -->
+HTML,
+            ],
+            'blockquote' => [
+                '<blockquote>Use &lt;b&gt; for <em>bold</em></blockquote>',
+                <<<'HTML'
+<!-- wp:quote -->
+<blockquote class="wp-block-quote">Use &lt;b&gt; for <em>bold</em></blockquote>
+<!-- /wp:quote -->
+HTML,
+            ],
+            'paragraph split around an image' => [
+                '<p>Use &lt;b&gt; for bold <img src="https://example.org/a.jpg"> and &lt;i&gt; for italics</p>',
+                <<<'HTML'
+<!-- wp:paragraph -->
+<p>Use &lt;b&gt; for bold</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:image {"sizeSlug":"large"} -->
+<figure class="wp-block-image alignright size-large"><img src="https://example.org/a.jpg"/></figure>
+<!-- /wp:image -->
+
+<!-- wp:paragraph -->
+<p>and &lt;i&gt; for italics</p>
+<!-- /wp:paragraph -->
+HTML,
+            ],
+            'embed url' => [
+                '<p>https://www.reddit.com/r/wordpress/comments/abc/?a=&lt;b&gt;&amp;b=1</p>',
+                <<<'HTML'
+<!-- wp:embed {"url":"https://www.reddit.com/r/wordpress/comments/abc/?a=\u003cb\u003e\u0026b=1","type":"rich","providerNameSlug":"reddit","responsive":true} -->
+<figure class="wp-block-embed is-type-rich is-provider-reddit wp-block-embed-reddit"><div class="wp-block-embed__wrapper">
+https://www.reddit.com/r/wordpress/comments/abc/?a=&lt;b&gt;&b=1
+</div></figure>
+<!-- /wp:embed -->
+HTML,
+            ],
+            'ampersands, quotes and entities' => [
+                '<ul><li>AT&amp;T, R & D, "it\'s" &quot;fine&quot; &amp;copy; &eacute;</li></ul>',
+                <<<'HTML'
+<!-- wp:list -->
+<ul class="wp-block-list"><!-- wp:list-item -->
+<li>AT&T, R & D, "it's" "fine" &copy; é</li>
+<!-- /wp:list-item --></ul>
+<!-- /wp:list -->
+HTML,
+            ],
+        ];
+    }
+
+    /**
      * Data provider of multi-line <pre> tag conversions.
      *
      * @return array<int, array{0: string, 1: string}> Each item is
@@ -505,6 +573,22 @@ HTML,
 <!-- /wp:paragraph -->
 HTML,
             actual: $block,
+        );
+    }
+
+    /**
+     * Tests that text containing encoded angle brackets stays text, and that
+     * ampersands, quotes and other entities convert without being re-encoded.
+     *
+     * @param  string  $html  The source HTML to convert.
+     * @param  string  $expected  The expected converted block markup.
+     */
+    #[DataProvider('encodedTextDataProvider')]
+    public function testEncodedTextStaysText(string $html, string $expected): void
+    {
+        $this->assertSame(
+            expected: $expected,
+            actual: (new BlockConverter($html))->convert(),
         );
     }
 

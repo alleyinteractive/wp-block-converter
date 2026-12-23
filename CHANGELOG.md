@@ -3,6 +3,13 @@
 
 All notable changes to `WP Block Converter` will be documented in this file.
 
+## Unreleased
+
+### Fixed
+
+- Encoded angle brackets in list items, blockquotes, paragraphs split around an image and embed
+  URLs now stay encoded when converted, as they already did in other paragraphs.
+
 ## 2.1.0
 
 ### Changed
