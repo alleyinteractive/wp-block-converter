@@ -426,7 +426,7 @@ class BlockConverter
                     continue;
                 }
 
-                $children .= $value;
+                $children .= static::encodeAngleBrackets((string) $value);
                 $previousWasBlock = false;
 
                 continue;
@@ -713,6 +713,18 @@ class BlockConverter
                 static::collectTextNodes($child, $textNodes);
             }
         }
+    }
+
+    /**
+     * Encode the angle brackets in decoded DOM text so it stays text when
+     * concatenated into HTML.
+     *
+     * Ampersands are left alone: encoding them would change the output for
+     * ordinary text and URLs.
+     */
+    protected static function encodeAngleBrackets(string $text): string
+    {
+        return strtr($text, ['<' => '&lt;', '>' => '&gt;']);
     }
 
     /**
@@ -1035,7 +1047,7 @@ class BlockConverter
                     $provider['slug'],
                     $provider['slug'],
                     $className ? ' '.$className : '',
-                    $url
+                    static::encodeAngleBrackets($url)
                 ),
             );
         }
@@ -1716,7 +1728,7 @@ class BlockConverter
                 continue;
             }
 
-            $buffer .= $child->nodeName === '#text' ? (string) $child->nodeValue : static::getNodeHtml($child);
+            $buffer .= $child->nodeName === '#text' ? static::encodeAngleBrackets((string) $child->nodeValue) : static::getNodeHtml($child);
         }
 
         $text = trim($buffer);
